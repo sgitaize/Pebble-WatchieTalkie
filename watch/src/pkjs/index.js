@@ -142,12 +142,14 @@ function sendPush() {
   var push = c.push !== undefined ? c.push : (c.ntfy ? 'ntfy' : '');
   toWatch({ CMD: C.PUSH, FLAGS: push && c.notify !== false ? 1 : 0, IDX: (me && me.pauseLeft) || 0, COUNT: c.pauseMin || 15 });
 }
-/* Aussehen auf der Uhr (nur auf diesem Handy gespeichert): Schriftgröße 0–2, Farben '#RRGGBB', Licht an */
+/* Aussehen auf der Uhr (nur auf diesem Handy gespeichert): Schriftgröße 0–2, Farben '#RRGGBB', Licht an,
+   idle = Minuten ohne Bedienung bis die App sich beendet (0 = nie) */
+var IDLE_MIN = [0, 1, 2, 5, 10, 15, 30];
 function getLook() {
   var l = {}; try { l = JSON.parse(localStorage.getItem('wt.look') || '{}') || {}; } catch (e) { l = {}; }
   var hex = /^#[0-9a-f]{6}$/i;
   return { font: [0, 1, 2].indexOf(l.font) >= 0 ? l.font : 0, bg: hex.test(l.bg) ? l.bg : '#FFFFFF',
-    fg: hex.test(l.fg) ? l.fg : '#000000', light: l.light === true };
+    fg: hex.test(l.fg) ? l.fg : '#000000', light: l.light === true, idle: IDLE_MIN.indexOf(l.idle) >= 0 ? l.idle : 5 };
 }
 function gcolor(hex) {   // '#RRGGBB' → GColor8 (2 Bit je Kanal)
   var n = parseInt(hex.slice(1), 16);
@@ -155,7 +157,7 @@ function gcolor(hex) {   // '#RRGGBB' → GColor8 (2 Bit je Kanal)
 }
 function sendLook() {
   var l = getLook();
-  toWatch({ CMD: C.LOOK, IDX: l.font, COUNT: gcolor(l.bg) << 8 | gcolor(l.fg), FLAGS: l.light ? 1 : 0 });
+  toWatch({ CMD: C.LOOK, IDX: l.font, COUNT: gcolor(l.bg) << 8 | gcolor(l.fg), FLAGS: (l.light ? 1 : 0) | l.idle << 8 });
 }
 /* Handy-Benachrichtigungen pausieren/fortsetzen (Menü auf der Uhr) */
 function setPause(on) {

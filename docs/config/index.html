@@ -196,6 +196,9 @@
     <div id="lookPrev"><div class="t">Anna</div><div class="b"><div class="f">anna</div>Are you coming?</div><div class="b mine">On my way!</div></div>
     <div class="msg err hidden" id="lookWarn">Low contrast – text may be hard to read on the watch.</div>
     <div class="check"><input type="checkbox" id="lookLight"><label for="lookLight" style="margin:0;color:inherit">Keep the backlight on while the app is open (uses more battery)</label></div>
+    <div id="lookIdleBox" class="hidden"><label for="lookIdle">Close the app after no use for</label>
+    <select id="lookIdle"><option value="0">Never</option><option value="1">1 minute</option><option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option></select>
+    <p class="muted">Saves battery: the watch goes back to the watchface. Not while recording or playing a voice message. While it is closed, new messages arrive as a phone notification (see above).</p></div>
     <p class="muted">Stored on this phone and sent to the watch with "Save &amp; back to watch".</p>
   </section>
 
@@ -458,6 +461,7 @@ const LOOK_PRESETS = [['Light', '#FFFFFF', '#000000'], ['Dark', '#000000', '#FFF
   ['Night blue', '#000055', '#FFFFFF'], ['Paper', '#FFFFAA', '#000000']];
 const bw = ['aplite', 'diorite', 'flint'].includes(init.platform);
 const look = Object.assign({ font: 0, bg: '#FFFFFF', fg: '#000000', light: false }, init.look || {});
+const hasIdle = !!init.look && 'idle' in init.look;   // App ab 1.11.0
 if (bw) { look.bg = look.bg === '#FFFFFF' ? '#FFFFFF' : '#000000'; look.fg = look.bg === '#FFFFFF' ? '#000000' : '#FFFFFF'; }
 const lum = (h) => [1, 3, 5].map((i) => parseInt(h.substr(i, 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
   .reduce((a, c, i) => a + c * [0.2126, 0.7152, 0.0722][i], 0);
@@ -498,6 +502,8 @@ LOOK_PRESETS.filter((x, i) => !bw || i < 2).forEach(([name, bg, fg]) => {
 });
 document.querySelectorAll('#lookFont button').forEach((b) => { b.onclick = () => { look.font = +b.dataset.v; lookShow(); }; });
 $('lookLight').onchange = () => { look.light = $('lookLight').checked; };
+$('lookIdleBox').classList.toggle('hidden', !hasIdle);
+if (hasIdle) { $('lookIdle').value = String(look.idle); $('lookIdle').onchange = () => { look.idle = +$('lookIdle').value; }; }
 $('look').classList.toggle('hidden', !init.look);   // ältere App-Versionen (vor 1.5.0) kennen das Aussehen nicht
 lookShow();
 $('saveBtn').onclick = () => saveAndClose();

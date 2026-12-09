@@ -53,10 +53,11 @@ static const uint8_t MSUB_H[] = { 0, 20, 26 };
 #define META_H 14   /* Zeitzeile (Gothic 14) */
 #define TOP (PBL_IF_ROUND_ELSE(36, 2) + s_name_h + 6)
 
-/* Aussehen (Einstellungsseite, auf der Uhr gespeichert): Schriftgröße, Hinter-/Vordergrund (GColor8), Licht an */
+/* Aussehen (Einstellungsseite, auf der Uhr gespeichert): Schriftgröße, Hinter-/Vordergrund (GColor8), Licht an,
+   App nach X Minuten ohne Bedienung beenden (0 = nie; ältere gespeicherte Daten ohne das Feld behalten 5) */
 #define PERSIST_LOOK 1
-typedef struct { uint8_t font, bg, fg, light; } Look;
-static Look s_look = { 0, 0xFF, 0xC0, 0 };    /* Standard: schwarze Schrift auf Weiß */
+typedef struct { uint8_t font, bg, fg, light, idle; } Look;
+static Look s_look = { 0, 0xFF, 0xC0, 0, 5 };    /* Standard: schwarze Schrift auf Weiß, nach 5 min beenden */
 static GColor col(uint8_t argb) { return (GColor) { .argb = argb }; }
 #define BG col(s_look.bg)
 #define FG col(s_look.fg)
@@ -156,6 +157,26 @@ static void roger_beep(void) {
 }
 
 static Window *s_main_win, *s_chat_win, *s_pick_win;
+
+/* Inaktivität: nach s_look.idle Minuten ohne Tastendruck/neue Nachricht zurück zum Watchface.
+   Nicht während Diktat, Aufnahme oder Wiedergabe (idle_busy). */
+static AppTimer *s_idle_timer;
+static bool s_dict_busy;
+static bool idle_busy(void);
+static void idle_fire(void *ctx) {
+  s_idle_timer = NULL;
+  if (idle_busy()) { s_idle_timer = app_timer_register(60000, idle_fire, NULL); return; }
+  exit_reason_set(APP_EXIT_ACTION_PERFORMED_SUCCESSFULLY);   /* direkt zum Watchface statt ins Menü */
+  window_stack_pop_all(false);
+}
+static void idle_touch(void) {
+  if (!s_look.idle) { if (s_idle_timer) { app_timer_cancel(s_idle_timer); s_idle_timer = NULL; } return; }
+  uint32_t ms = s_look.idle * 60000u;
+  if (!s_idle_timer || !app_timer_reschedule(s_idle_timer, ms)) s_idle_timer = app_timer_register(ms, idle_fire, NULL);
+}
+static void idle_appear(Window *w) { idle_touch(); }
+static void idle_scrolled(ScrollLayer *l, void *ctx) { idle_touch(); }
+static void idle_moved(MenuLayer *m, MenuIndex new_idx, MenuIndex old_idx, void *ctx) { idle_touch(); }
 static MenuLayer *s_menu, *s_pick_menu;
 static ScrollLayer *s_scroll;
 static Layer *s_content;
@@ -431,7 +452,7 @@ static void msg_append(const char *from, const char *text, bool mine, time_t ts,
 static void pick_open(int mode, bool focus_qr);
 static void start_talk(void) {
 #if defined(PBL_MICROPHONE)
-  if (s_dict && dictation_session_start(s_dict) == DictationSessionStatusSuccess) return;
+  if (s_dict && dictation_session_start(s_dict) == DictationSessionStatusSuccess) { s_dict_busy = true; return; }
 #endif
   pick_open(P_REPLY, true);
 }
@@ -443,6 +464,7 @@ static ScrollLayer *s_conf_scroll;
 static TextLayer *s_conf_head, *s_conf_body;
 static char s_conf_msg[TEXT_BYTES], s_conf_text[TEXT_BYTES + 40];   /* erkannter Text / angezeigt mit Hinweis */
 static void conf_send(ClickRecognizerRef r, void *ctx) {
+  idle_touch();
   const char *t = s_conf_msg;
   if (t[0] && s_open_chat[0]) {
     msg_append("", t, true, time(NULL), true);
@@ -467,7 +489,7 @@ static void conf_load(Window *w) {
   GRect sr = GRect(0, top + hh, b.size.w, b.size.h - top - hh);
   s_conf_scroll = scroll_layer_create(sr);
   scroll_layer_set_click_config_onto_window(s_conf_scroll, w);
-  scroll_layer_set_callbacks(s_conf_scroll, (ScrollLayerCallbacks) { .click_config_provider = conf_clicks });
+  scroll_layer_set_callbacks(s_conf_scroll, (ScrollLayerCallbacks) { .click_config_provider = conf_clicks, .content_offset_changed_handler = idle_scrolled });
   scroll_layer_set_shadow_hidden(s_conf_scroll, true);
   int x0 = PAD + ROUND_INSET, tw = b.size.w - 2 * x0;
   s_conf_body = text_layer_create(GRect(x0, 2, tw, 2000));
@@ -491,10 +513,11 @@ static void conf_open(const char *text) {
   snprintf(s_conf_msg, sizeof(s_conf_msg), "%s", text);
   snprintf(s_conf_text, sizeof(s_conf_text), "%s\n\n%s", text, TR(T_CONF_HINT));
   s_conf_win = window_create();
-  window_set_window_handlers(s_conf_win, (WindowHandlers) { .load = conf_load, .unload = conf_unload });
+  window_set_window_handlers(s_conf_win, (WindowHandlers) { .load = conf_load, .appear = idle_appear, .unload = conf_unload });
   window_stack_push(s_conf_win, true);
 }
 static void dict_done(DictationSession *session, DictationSessionStatus status, char *text, void *ctx) {
+  s_dict_busy = false; idle_touch();
   if (status == DictationSessionStatusSuccess && text && text[0]) {
     conf_open(text);
   } else if (status != DictationSessionStatusFailureTranscriptionRejected) {
@@ -721,6 +744,7 @@ static void play_data(DictionaryIterator *it, uint32_t mid, uint32_t off, uint32
 #endif
 
 static void voice_select(ClickRecognizerRef r, void *ctx) {
+  idle_touch();
 #if defined(VOICE_REC)
   if (s_vmode == V_REC) {
     if ((s_vstate == VS_ON && s_vms >= 700) || s_vstate == VS_DONE) { rec_finish(true); voice_close(); }
@@ -745,6 +769,7 @@ static void voice_load(Window *w) {
   unobstructed_area_service_subscribe((UnobstructedAreaHandlers) { .change = voice_area, .did_change = voice_dirty_cb }, NULL);
 }
 static void voice_appear(Window *w) {
+  idle_touch();
 #if defined(VOICE_REC)
   if (s_vmode == V_REC && !s_rec_used && s_vstate == VS_WAIT) rec_start();
 #endif
@@ -798,8 +823,8 @@ static void echo_play(void *ctx) {
   s_vtotal = s_echo_ms;
 }
 #endif
-static void chat_select(ClickRecognizerRef r, void *ctx) { start_talk(); }
-static void chat_long_select(ClickRecognizerRef r, void *ctx) { pick_open(P_REPLY, false); }
+static void chat_select(ClickRecognizerRef r, void *ctx) { idle_touch(); start_talk(); }
+static void chat_long_select(ClickRecognizerRef r, void *ctx) { idle_touch(); pick_open(P_REPLY, false); }
 static void chat_click_config(void *ctx) {
   window_single_click_subscribe(BUTTON_ID_SELECT, chat_select);
   window_long_click_subscribe(BUTTON_ID_SELECT, 500, chat_long_select, NULL);
@@ -808,7 +833,7 @@ static void chat_load(Window *w) {
   Layer *root = window_get_root_layer(w);
   GRect b = layer_get_bounds(root);
   s_scroll = scroll_layer_create(b);
-  scroll_layer_set_callbacks(s_scroll, (ScrollLayerCallbacks) { .click_config_provider = chat_click_config });
+  scroll_layer_set_callbacks(s_scroll, (ScrollLayerCallbacks) { .click_config_provider = chat_click_config, .content_offset_changed_handler = idle_scrolled });
   scroll_layer_set_click_config_onto_window(s_scroll, w);
   scroll_layer_set_shadow_hidden(s_scroll, true);
 #if defined(PBL_ROUND)
@@ -854,7 +879,7 @@ static void chat_open(Chat *c) {
   watchdog_arm();
   s_chat_win = window_create();
   window_set_background_color(s_chat_win, BG);
-  window_set_window_handlers(s_chat_win, (WindowHandlers) { .load = chat_load, .unload = chat_unload });
+  window_set_window_handlers(s_chat_win, (WindowHandlers) { .load = chat_load, .appear = idle_appear, .unload = chat_unload });
   window_stack_push(s_chat_win, true);
   if (connection_service_peek_pebble_app_connection()) send_cmd(C_OPEN, c->id, NULL);
   else show_load_status(TR(T_NO_PHONE));
@@ -999,7 +1024,7 @@ static void pick_select(MenuLayer *m, MenuIndex *idx, void *ctx);
 /* Schriftgröße 0: Standard-Zeilenhöhen des Systems (außer in der Emoji-Auswahl mit Bildern) */
 static void pick_callbacks(void) {
   menu_layer_set_callbacks(s_pick_menu, NULL, (MenuLayerCallbacks) { .get_num_rows = pick_rows, .draw_row = pick_draw,
-    .select_click = pick_select, .get_cell_height = s_look.font || (!SYS_EMOJI_ON && s_pick_mode == P_EMOJI) ? pick_row_h : NULL });
+    .select_click = pick_select, .selection_changed = idle_moved, .get_cell_height = s_look.font || (!SYS_EMOJI_ON && s_pick_mode == P_EMOJI) ? pick_row_h : NULL });
 }
 static void pick_mode(int mode) {
   s_pick_mode = mode;
@@ -1015,6 +1040,7 @@ static void pick_send(const char *text) {
 }
 static void main_reload(void);
 static void pick_select(MenuLayer *m, MenuIndex *idx, void *ctx) {
+  idle_touch();
   int r = idx->row;
   if (s_pick_mode == P_INVITE) {
     send_cmd(r == 0 ? C_ACCEPT : C_DECLINE, s_pick_chat.id, NULL);
@@ -1080,7 +1106,7 @@ static void pick_open(int mode, bool focus_qr) {
   s_pick_mode = mode;
   s_pick_focus = focus_qr && s_qr_count ? pick_opts() : 0;
   s_pick_win = window_create();
-  window_set_window_handlers(s_pick_win, (WindowHandlers) { .load = pick_load, .unload = pick_unload });
+  window_set_window_handlers(s_pick_win, (WindowHandlers) { .load = pick_load, .appear = idle_appear, .unload = pick_unload });
   window_stack_push(s_pick_win, true);
 }
 
@@ -1140,6 +1166,7 @@ static void main_reload(void) {
   menu_layer_reload_data(s_menu);
 }
 static void main_select(MenuLayer *m, MenuIndex *idx, void *ctx) {
+  idle_touch();
   if (!s_chat_count) { send_cmd(C_TEST, NULL, NULL); return; }   /* leere Liste: SELECT holt eine Testnachricht */
   Chat *c = &s_chats[idx->row];
   if (c->kind == K_CHAT) chat_open(c);
@@ -1147,6 +1174,7 @@ static void main_select(MenuLayer *m, MenuIndex *idx, void *ctx) {
 }
 /* Langes SELECT in der Liste: kleines Menü (Push pausieren, Piep an/aus) – nur wenn es etwas zu wählen gibt */
 static void main_long_select(MenuLayer *m, MenuIndex *idx, void *ctx) {
+  idle_touch();
   if (VOICE_REC_ON || s_push_avail || BEEP_ROWS) pick_open(P_LIST, false);
 }
 static void main_load(Window *w) {
@@ -1154,7 +1182,7 @@ static void main_load(Window *w) {
   s_menu = menu_layer_create(layer_get_bounds(root));
   menu_layer_set_callbacks(s_menu, NULL, (MenuLayerCallbacks) {
     .get_num_rows = main_rows, .get_cell_height = main_row_h, .draw_row = main_draw, .select_click = main_select,
-    .select_long_click = main_long_select,
+    .select_long_click = main_long_select, .selection_changed = idle_moved,
     .get_header_height = main_header_h, .draw_header = main_header });
   menu_layer_set_normal_colors(s_menu, BG, FG);
   menu_layer_set_highlight_colors(s_menu, FG, BG);
@@ -1277,6 +1305,7 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       if (count == 0 || idx == count - 1 || idx == MAX_MSGS - 1) chat_relayout(true);
       break;
     case C_NEW_MSG: {
+      idle_touch();                               /* neue Nachricht: Zeit zum Lesen */
       bool here = s_chat_win && strcmp(str(it, MESSAGE_KEY_CHAT), s_open_chat) == 0;
       if (here) {
         msg_append(str(it, MESSAGE_KEY_FROM), str(it, MESSAGE_KEY_TEXT), false, num(it, MESSAGE_KEY_TS), (num(it, MESSAGE_KEY_FLAGS) & 2) != 0);
@@ -1317,11 +1346,12 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       if (s_pick_menu) menu_layer_reload_data(s_pick_menu);
       main_reload();
       break;
-    case C_LOOK: {                                /* IDX: Schriftgröße · COUNT: Hintergrund << 8 | Schrift (GColor8) · FLAGS: Licht an */
+    case C_LOOK: {                                /* IDX: Schriftgröße · COUNT: Hintergrund << 8 | Schrift (GColor8) · FLAGS: Licht an | Minuten bis Beenden << 8 */
       bool light_was = s_look.light;
-      int c = num(it, MESSAGE_KEY_COUNT);
-      s_look = (Look) { idx, (c >> 8) & 0xFF, c & 0xFF, num(it, MESSAGE_KEY_FLAGS) & 1 };
+      int c = num(it, MESSAGE_KEY_COUNT), f = num(it, MESSAGE_KEY_FLAGS);
+      s_look = (Look) { idx, (c >> 8) & 0xFF, c & 0xFF, f & 1, (f >> 8) & 0xFF };
       look_apply(light_was);
+      idle_touch();
       persist_write_data(PERSIST_LOOK, &s_look, sizeof(s_look));
       break;
     }
@@ -1332,6 +1362,13 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       if (!(num(it, MESSAGE_KEY_FLAGS) & 1)) { vibes_double_pulse(); banner_show(str(it, MESSAGE_KEY_TEXT)[0] ? str(it, MESSAGE_KEY_TEXT) : TR(T_SEND_FAILED)); }
       break;
   }
+}
+
+static bool idle_busy(void) {
+#if defined(VOICE_REC) || defined(VOICE_PLAY)
+  if (s_voice_win) return true;               /* Aufnahme/Wiedergabe läuft */
+#endif
+  return s_dict_busy;
 }
 
 static void init(void) {
@@ -1352,9 +1389,10 @@ static void init(void) {
   if (s_dict) dictation_session_enable_confirmation(s_dict, false);   /* eigene Bestätigung: conf_open */
 #endif
   s_main_win = window_create();
-  window_set_window_handlers(s_main_win, (WindowHandlers) { .load = main_load, .unload = main_unload });
+  window_set_window_handlers(s_main_win, (WindowHandlers) { .load = main_load, .appear = idle_appear, .unload = main_unload });
   window_stack_push(s_main_win, true);
   connection_service_subscribe((ConnectionHandlers) { .pebble_app_connection_handler = conn_changed });
+  idle_touch();
   if (connection_service_peek_pebble_app_connection()) { send_cmd(C_READY, NULL, NULL); watchdog_arm(); }
   else show_load_status(TR(T_NO_PHONE));
 }
