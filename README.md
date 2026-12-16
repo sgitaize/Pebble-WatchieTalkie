@@ -28,7 +28,7 @@ A Pebble app cannot listen for messages while it is closed. In the past a server
 
 | Service | Cost | Setup |
 |---|---|---|
-| [ntfy](https://ntfy.sh) | free, open source | subscribe to the topic from the settings page in the ntfy app; your own ntfy server (https) is possible |
+| [ntfy](https://ntfy.sh) | free, open source | subscribe to the topic from the settings page in the ntfy app; your own ntfy server (https) is possible, with username/password or access token if it requires a login, and your own topic name |
 | Telegram | free | create your own bot with @BotFather, send it "/start", enter the bot token → "Connect" (the server fetches the chat ID) |
 | [Pushover](https://pushover.net) | one-time purchase after 30 days | enter your user key + the API token of your own Pushover application (the server operator can provide one for everyone via `PUSHOVER_TOKEN`) |
 
@@ -137,7 +137,7 @@ JSON, authentication with `Authorization: Bearer <device token>`. Chat IDs: `u.<
 | GET | `/v1/info` | Server info |
 | GET | `/v1/stats` | Public counters: users, groups, messages, how many dictated, voice messages (`audio`), last 14 days (`days`) |
 | POST | `/v1/register` | `{name, code?}` → `{name, token}` |
-| GET / PUT / DELETE | `/v1/me` | Profile, settings (`cfg`, incl. `push` = `''`/`ntfy`/`telegram`/`pushover`, `ntfy`, `ntfyUrl`, `poUser`, `poToken`), `pubKey`, `timelineToken`, delete account |
+| GET / PUT / DELETE | `/v1/me` | Profile, settings (`cfg`, incl. `push` = `''`/`ntfy`/`telegram`/`pushover`, `ntfy` (topic: 12–64 characters, 1–64 on your own server), `ntfyUrl`, `ntfyUser`, `ntfyPass` (password, or access token when `ntfyUser` is empty), `poUser`, `poToken`), `pubKey`, `timelineToken`, delete account |
 | POST · DELETE | `/v1/me/aliases` · `/v1/me/aliases/:name` | `{name}` add alias (max. 3) / remove |
 | GET | `/v1/keys` | Public keys of contacts and group members; `voice` = those whose watch has microphone and speaker |
 | POST | `/v1/contacts` | `{name}` invite (accepts if the other user has already invited you) |
@@ -156,7 +156,7 @@ JSON, authentication with `Authorization: Bearer <device token>`. Chat IDs: `u.<
 | POST | `/v1/chats/:id/read` | `{upTo}` mark as read |
 | GET | `/v1/poll?since=&wait=&invites=` | Everything new since message number (`del` = chats with deleted messages); with `wait` (≤ 25 s) long polling |
 | POST | `/v1/me/telegram` | `{bot}` connect Telegram bot (chat ID via getUpdates), `{bot: ''}` disconnects |
-| POST | `/v1/test` | `{delay?}` (0–60 s) test message from the server in the read-only chat `u.watchietalkie` (fixed plain text `t`, with phone/timeline notification) – 5 per 10 min |
+| POST | `/v1/test` | `{delay?}` (0–60 s) test message from the server in the read-only chat `u.watchietalkie` (fixed plain text `t`, with phone/timeline notification) – 5 per 10 min. Without delay the answer includes `push: {service, ok, status?, error?}`: the push service's HTTP status, or why nothing was sent (`none`, `notifyOff`, `paused` + `min`, `limit`, `private`, `dns`, `refused`, `timeout`, `tls`, `network`) |
 | GET · DELETE | `/v1/admin/users` · `/v1/admin/users/:name` | Admin only (`Authorization: Admin <key>`): account list + counters / delete account |
 | POST | `/v1/admin/users/:name/reset` | Admin only: new token for a lost account (`{ name, token, chats }`), drops public key, notifies all its chats |
 
